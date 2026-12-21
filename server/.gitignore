@@ -1,0 +1,8 @@
+node_modules/
+client/.next/
+client/node_modules/
+server/dist/
+server/node_modules/
+server/.env
+.env
+.DS_Store
