@@ -14,10 +14,12 @@ const router = Router();
 
 const COOKIE_NAME = "krikbuzz_token";
 
+const isProduction = process.env.NODE_ENV === "production";
+
 const cookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
+  secure: isProduction,
+  sameSite: (isProduction ? "none" : "lax") as "none" | "lax",
   path: "/",
   maxAge: 7 * 24 * 60 * 60 * 1000
 };
@@ -35,7 +37,8 @@ router.post("/signup", async (req, res) => {
       password.length < 8
     ) {
       return res.status(400).json({
-        message: "Valid name, email and password (at least 8 characters) are required"
+        message:
+          "Valid name, email and password (at least 8 characters) are required"
       });
     }
 
@@ -88,8 +91,8 @@ router.post("/login", async (req, res) => {
 router.post("/logout", (_req, res) => {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
     path: "/"
   });
 
