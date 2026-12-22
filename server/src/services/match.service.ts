@@ -5,8 +5,10 @@ import { generateBall } from "../utils/generateBall";
 import { matchEvents } from "../events/matchEvents";
 import { calculateScoreUpdate, isInningsComplete } from "./scoring.service";
 import { seedDemoPlayers, createInningsDetails } from "./player.service";
+import { scoreCompletedOver, generateAiCommentary } from "./fan.service";
 
 const INNINGS_BREAK_MS = 10000;
+const processingMatches = new Set<string>();
 
 function getOpeningBowlerName(team: string): string {
   return team === "India" ? "Jasprit Bumrah" : "Pat Cummins";
@@ -136,7 +138,24 @@ export async function ensureDemoMatch() {
 
   const existingMatch = await Match.findById("demo");
 
-  if (existingMatch) return existingMatch;
+  if (existingMatch) {
+    if (existingMatch.status === "completed") {
+      existingMatch.status = "live";
+      existingMatch.innings = 1;
+      existingMatch.totalRuns = 0;
+      existingMatch.wickets = 0;
+      existingMatch.legalBalls = 0;
+      existingMatch.isFreeHitPending = false;
+      existingMatch.innings1 = { totalRuns: 0, wickets: 0, legalBalls: 0 };
+      existingMatch.innings2 = { totalRuns: 0, wickets: 0, legalBalls: 0 };
+      existingMatch.innings1Details = await createInningsDetails("India", "Australia", "Pat Cummins");
+      existingMatch.innings2Details = null;
+      existingMatch.target = null;
+      existingMatch.result = null;
+      await existingMatch.save();
+    }
+    return existingMatch;
+  }
 
   const innings1Details = await createInningsDetails(
     "India",
@@ -220,6 +239,10 @@ function emitMatchState(match: {
   legalBalls: number;
   target: number | null;
   result: string | null;
+  innings1?: unknown;
+  innings2?: unknown;
+  innings1Details?: unknown;
+  innings2Details?: unknown;
 }) {
   matchEvents.emit("match_state", {
     type: "match_state",
@@ -231,6 +254,10 @@ function emitMatchState(match: {
     legalBalls: match.legalBalls,
     target: match.target,
     result: match.result,
+    innings1: match.innings1,
+    innings2: match.innings2,
+    innings1Details: match.innings1Details,
+    innings2Details: match.innings2Details,
   });
 }
 
@@ -329,7 +356,7 @@ export async function startSecondInnings(matchId: string) {
   emitMatchState(match);
 }
 
-export async function createNextBall(matchId: string) {
+async function createNextBallUnlocked(matchId: string) {
   const currentMatch = await Match.findById(matchId);
 
   if (!currentMatch || currentMatch.status !== "live") {
@@ -460,13 +487,21 @@ export async function createNextBall(matchId: string) {
     }
   }
 
-  // Allocate sequence number.
-  currentMatch.nextSeq += 1;
-  currentMatch.lastSeq = currentMatch.nextSeq;
+  // Allocate the sequence atomically in MongoDB. This prevents two
+  // server processes from allocating the same sequence number.
+  const sequenceOwner = await Match.findOneAndUpdate(
+    { _id: matchId },
+    { $inc: { nextSeq: 1 } },
+    { new: true, projection: { nextSeq: 1 } },
+  );
+  if (!sequenceOwner) throw new Error("Match disappeared while allocating a ball sequence.");
+  const allocatedSeq = sequenceOwner.nextSeq;
+  currentMatch.nextSeq = allocatedSeq;
+  currentMatch.lastSeq = allocatedSeq;
 
   const ball = await Ball.create({
     matchId,
-    seq: currentMatch.nextSeq,
+    seq: allocatedSeq,
     innings: currentMatch.innings,
 
     over: Math.floor(currentMatch.legalBalls / 6),
@@ -554,6 +589,29 @@ export async function createNextBall(matchId: string) {
   matchEvents.emit("ball", ballEvent);
   emitMatchState(currentMatch);
 
+  // AI commentary is deliberately asynchronous: the live delivery event
+  // is broadcast immediately and never waits for the LLM.
+  void generateAiCommentary(String(ball._id), JSON.stringify({
+    innings: ball.innings,
+    over: ball.over + 1,
+    ball: ball.ballInOver,
+    batter: ball.batsman,
+    bowler: ball.bowler,
+    batterRuns: ball.batterRuns,
+    extras: ball.extras,
+    totalRuns: ball.totalRuns,
+    extraType: ball.extraType,
+    wicket: ball.wicket,
+    wicketType: ball.wicketType,
+    freeHit: ball.isFreeHit,
+  }));
+
+  if ((outcome.isLegal && nextLegalBalls % 6 === 0) || inningsComplete || targetReached) {
+    const completedOver = Math.max(0, Math.floor(Math.max(1, nextLegalBalls) - 1) / 6);
+    void scoreCompletedOver(matchId, currentMatch.innings, Math.floor(completedOver))
+      .catch((error) => console.error("Prediction scoring failed:", error));
+  }
+
   if (currentMatch.status === "innings_break") {
     setTimeout(() => {
       void startSecondInnings(matchId);
@@ -561,4 +619,40 @@ export async function createNextBall(matchId: string) {
   }
 
   return ballEvent;
+}
+
+
+export async function createNextBall(matchId: string) {
+  // A process-local guard prevents overlapping scoring mutations in one API
+  // process. The MongoDB sequence increment above remains atomic across processes.
+  if (processingMatches.has(matchId)) return null;
+  processingMatches.add(matchId);
+  try {
+    return await createNextBallUnlocked(matchId);
+  } finally {
+    processingMatches.delete(matchId);
+  }
+}
+
+export async function resetDemoMatch() {
+  const match = await Match.findById("demo");
+  if (!match || match.status !== "completed") return match;
+
+  const innings1Details = await createInningsDetails("India", "Australia", "Pat Cummins");
+  match.innings = 1;
+  match.totalRuns = 0;
+  match.wickets = 0;
+  match.legalBalls = 0;
+  match.status = "live";
+  match.isFreeHitPending = false;
+  match.innings1 = { totalRuns: 0, wickets: 0, legalBalls: 0 };
+  match.innings2 = { totalRuns: 0, wickets: 0, legalBalls: 0 };
+  match.innings1Details = innings1Details;
+  match.innings2Details = null;
+  match.target = null;
+  match.result = null;
+  // Keep nextSeq/lastSeq so the demo's sequence never moves backwards.
+  await match.save();
+  emitMatchState(match);
+  return match;
 }

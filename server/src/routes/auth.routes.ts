@@ -44,6 +44,7 @@ router.post("/signup", async (req, res) => {
     res.cookie(COOKIE_NAME, result.token, cookieOptions);
 
     return res.status(201).json({
+      token: result.token,
       user: result.user
     });
   } catch (error) {
@@ -74,6 +75,7 @@ router.post("/login", async (req, res) => {
     res.cookie(COOKIE_NAME, result.token, cookieOptions);
 
     return res.status(200).json({
+      token: result.token,
       user: result.user
     });
   } catch {

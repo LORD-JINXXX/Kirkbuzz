@@ -1,5 +1,5 @@
 
-import { createNextBall } from "../services/match.service";
+import { createNextBall, resetDemoMatch, startSecondInnings } from "../services/match.service";
 import { Match } from "../models/Match";
 
 const runningMatches = new Set<string>();
@@ -20,14 +20,26 @@ export function startSimulator(matchId: string) {
     try {
       const match = await Match.findById(matchId);
 
-      if (!match || match.status === "completed") {
-        console.log(`Simulator stopped: ${matchId}`);
+      if (!match) {
+        console.log(`Simulator stopped; match not found: ${matchId}`);
         runningMatches.delete(matchId);
         return;
       }
 
+      if (match.status === "completed") {
+        if (matchId === "demo") {
+          await resetDemoMatch();
+        } else {
+          console.log(`Simulator stopped: ${matchId}`);
+          runningMatches.delete(matchId);
+          return;
+        }
+      }
+
       if (match.status === "innings_break") {
-        setTimeout(run, 1000);
+        // Recover cleanly if the process restarted during the innings-break delay.
+        await startSecondInnings(matchId);
+        if (runningMatches.has(matchId)) setTimeout(run, 1000);
         return;
       }
 

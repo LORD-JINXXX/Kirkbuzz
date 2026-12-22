@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import FanFeatures from "@/components/FanFeatures";
 
 interface InningsScore {
   totalRuns: number;
@@ -107,6 +108,10 @@ interface MatchStateEvent {
   legalBalls: number;
   target: number | null;
   result: string | null;
+  innings1?: InningsScore;
+  innings2?: InningsScore;
+  innings1Details?: InningsDetails | null;
+  innings2Details?: InningsDetails | null;
 }
 
 function getMatchNumber(match: Match): number {
@@ -477,29 +482,16 @@ export default function Home() {
               return [ball, ...previous].slice(0, 20);
             });
 
-            // Reload the selected match so the batting and bowling figures
-            // stay in sync with the statistics saved by the backend.
-            void (async () => {
-              try {
-                const response = await fetch(`${API_URL}/api/matches`, {
-                  credentials: "include",
-                  cache: "no-store",
-                });
+          }
 
-                if (!response.ok) return;
-
-                const data = await response.json();
-                const refreshedMatch = (data.matches as Match[]).find(
-                  (item) => item._id === selectedMatchId
-                );
-
-                if (refreshedMatch && !cancelled) {
-                  setMatch(refreshedMatch);
-                }
-              } catch {
-                // The next delivery will trigger another refresh attempt.
-              }
-            })();
+          if (message.type === "ball_commentary") {
+            setBalls((previous) =>
+              previous.map((item) =>
+                item.seq === message.seq && item.innings === message.innings
+                  ? { ...item, commentary: String(message.commentary ?? item.commentary) }
+                  : item
+              )
+            );
           }
 
           if (message.type === "match_state") {
@@ -519,22 +511,16 @@ export default function Home() {
                 legalBalls: state.legalBalls,
                 target: state.target,
                 result: state.result,
-                innings1:
-                  state.innings === 1
-                    ? {
-                        totalRuns: state.totalRuns,
-                        wickets: state.wickets,
-                        legalBalls: state.legalBalls,
-                      }
-                    : previous.innings1,
-                innings2:
-                  state.innings === 2
-                    ? {
-                        totalRuns: state.totalRuns,
-                        wickets: state.wickets,
-                        legalBalls: state.legalBalls,
-                      }
-                    : previous.innings2,
+                innings1: state.innings1 ?? previous.innings1,
+                innings2: state.innings2 ?? previous.innings2,
+                innings1Details:
+                  state.innings1Details !== undefined
+                    ? state.innings1Details
+                    : previous.innings1Details,
+                innings2Details:
+                  state.innings2Details !== undefined
+                    ? state.innings2Details
+                    : previous.innings2Details,
               };
             });
           }
@@ -1136,6 +1122,24 @@ export default function Home() {
                 </p>
               </div>
             </section>
+
+            <FanFeatures
+              matchId={match._id}
+              innings={match.innings}
+              legalBalls={match.legalBalls}
+              lastSeq={match.lastSeq}
+              isLive={match.status === "live"}
+              currentOverRuns={balls
+                .filter((ball) =>
+                  ball.innings === match.innings &&
+                  ball.over === Math.floor(match.legalBalls / 6)
+                )
+                .reduce((sum, ball) => sum + ball.totalRuns, 0)}
+              currentOverBallCount={balls.filter((ball) =>
+                ball.innings === match.innings &&
+                ball.over === Math.floor(match.legalBalls / 6)
+              ).length}
+            />
 
             <section className="rounded-2xl bg-slate-900 border border-slate-800 p-6">
               <h2 className="text-xl font-semibold mb-5">

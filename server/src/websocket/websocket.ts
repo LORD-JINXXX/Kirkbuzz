@@ -115,6 +115,7 @@ export function initializeWebSocket(server: HTTPServer) {
     const matchId = url.searchParams.get("matchId");
     const rawSince = url.searchParams.get("since") ?? "0";
     const since = Number(rawSince);
+    const fanOnly = url.searchParams.get("fanOnly") === "1";
 
     if (!matchId || !Number.isSafeInteger(since) || since < 0) {
       sendMessage(socket, {
@@ -157,7 +158,7 @@ export function initializeWebSocket(server: HTTPServer) {
       sendBall(ball);
     };
 
-    matchEvents.on("ball", listener);
+    if (!fanOnly) matchEvents.on("ball", listener);
 
     const stateListener = (state: {
       matchId: string;
@@ -168,16 +169,26 @@ export function initializeWebSocket(server: HTTPServer) {
       sendMessage(socket, state);
     };
 
-    matchEvents.on("match_state", stateListener);
+    if (!fanOnly) matchEvents.on("match_state", stateListener);
+
+    const fanEventNames = ["chat_message", "ball_commentary", "prediction_scored"] as const;
+    const fanListeners = fanEventNames.map((eventName) => {
+      const listener = (event: { matchId?: string; [key: string]: unknown }) => {
+        if (event.matchId === matchId) sendMessage(socket, event);
+      };
+      matchEvents.on(eventName, listener);
+      return { eventName, listener };
+    });
 
     socket.on("close", () => {
+      for (const item of fanListeners) matchEvents.off(item.eventName, item.listener);
       matchEvents.off("ball", listener);
       matchEvents.off("match_state", stateListener);
     });
 
     try {
       // Retrieve all previously missed balls.
-      const historicalBalls = await getBallsSince(matchId, since);
+      const historicalBalls = fanOnly ? [] : await getBallsSince(matchId, since);
 
       for (const ball of historicalBalls) {
         sendBall({

@@ -1,6 +1,6 @@
 # Krikbuzz Live — Development Progress
 
-This log records the work completed so far, grouped by the two development days discussed in the project.
+This log records the development work completed so far, grouped by the project milestones.
 
 ## Day 1 — Project foundation and authentication
 
@@ -54,16 +54,86 @@ This log records the work completed so far, grouped by the two development days 
 - Adjusted the scorecard layout to reduce horizontal scrolling and improve fit on smaller screens.
 - Confirmed that the scorecards display correctly and that the live statistics continue updating.
 
-**Day 2 outcome:** The live T20 match centre now displays a working simulated match with real player names, live team scoring, ball-by-ball updates, and individual batting and bowling scorecards.
+**Day 2 outcome:** The live T20 match centre displayed a working simulated match with real player names, live team scoring, ball-by-ball updates, and individual batting and bowling scorecards.
+
+## Further implementation — Real-time reliability and fan features
+
+### WebSocket recovery
+
+- Implemented ball sequence tracking for live deliveries.
+- Added historical ball replay using the client's last received sequence number.
+- Added WebSocket reconnection support so that missed deliveries can be retrieved in sequence.
+- Added match-specific WebSocket subscriptions.
+- Added a fan-only WebSocket mode for fan features such as chat.
+- Manually tested reconnecting after temporarily switching the browser offline.
+- Confirmed that missed balls appeared in the ball-by-ball feed after reconnecting.
+
+### Predictions and leaderboard
+
+- Implemented over-run prediction buckets: `0-5`, `6-10`, and `11+`.
+- Added one-prediction-per-fan-per-over validation.
+- Added prediction storage in MongoDB.
+- Added prediction scoring after the over is completed.
+- Implemented the scoring system:
+  - 10 points for an exact bucket.
+  - 3 points for an adjacent bucket.
+- Added leaderboard retrieval and display.
+- Fixed an issue in the prediction submission flow that prevented a prediction from being saved.
+- Confirmed that prediction submission succeeded and that leaderboard points were displayed.
+
+### Fan chat
+
+- Added match-specific chat endpoints.
+- Added persistent chat messages.
+- Added real-time chat message broadcasting.
+- Added a rate limit of five messages per ten seconds per user.
+- Added deterministic moderation checks and optional Groq-based moderation.
+- Tested sending chat messages through the frontend.
+
+### Ask the Match
+
+- Added the match question endpoint.
+- Added match-data context for answering questions.
+- Added support for questions about match information such as score, run rate, top scorer and bowling information.
+- Added fallback handling for supported questions when the AI provider is not configured.
+- Added refusal behaviour for unsupported match information.
+- Tested Ask the Match through the frontend and confirmed that a top-scorer question returned a matching match-data response.
+
+### AI integration
+
+- Added optional Groq API integration.
+- Added asynchronous AI commentary generation from delivery data.
+- Added optional AI-based chat moderation.
+- Added AI-assisted Ask the Match functionality using stored match information as context.
+- Kept commentary generation separate from the live delivery flow so it does not block scoring.
+
+**Verification note:** The fan features were manually tested. The exact use of Groq versus fallback behaviour depends on the runtime environment and API-key configuration. AI commentary and moderation have not been independently verified under a production Groq configuration.
 
 ## Current status
 
-- Frontend and backend builds/type checks had passed during earlier development checkpoints. Run them again before committing the latest UI changes.
-- The simulator and live player scorecards have been tested manually in the local browser.
-- The latest UI layout adjustment was confirmed visually in the browser.
-- This progress log does not claim that unimplemented features are complete.
+| Area | Development status |
+|---|---|
+| Project setup | Implemented |
+| MongoDB connection | Implemented and locally tested |
+| Authentication | Implemented and tested |
+| Fan/admin roles | Implemented |
+| T20 match simulation | Implemented and tested |
+| Live scoreboard | Implemented and tested |
+| Batting and bowling scorecards | Implemented and tested |
+| Ball-by-ball WebSocket updates | Implemented and tested |
+| Reconnection and missed-ball recovery | Manually tested locally |
+| Predictions | Implemented and manually tested |
+| Prediction scoring | Implemented and manually tested |
+| Leaderboard | Implemented and manually tested |
+| Fan chat | Implemented and manually tested |
+| Chat moderation | Implemented; provider-dependent behaviour needs further verification |
+| Ask the Match | Implemented and manually tested |
+| AI commentary | Implemented; requires provider configuration for AI output |
+| Redis-based multi-instance scaling | Not implemented |
+| Production deployment | Not confirmed |
+| Automated end-to-end test suite | Not confirmed |
 
-## Suggested verification before the next commit
+## Build and verification commands
 
 From the `server` directory:
 
@@ -78,7 +148,7 @@ From the `client` directory:
 npm run build
 ```
 
-Then review the changes:
+Review repository changes before committing:
 
 ```powershell
 git status
@@ -86,4 +156,22 @@ git diff --check
 git diff
 ```
 
-Commit and push only after reviewing the changes and confirming that no `.env` files, credentials, or other secrets are included.
+## Submission checklist
+
+- [ ] Confirm that the GitHub repository is public.
+- [ ] Push the latest verified code changes.
+- [ ] Add and verify `README.md`.
+- [ ] Add and verify `ARCHITECTURE.md`.
+- [ ] Add and verify this `progress.md`.
+- [ ] Add `.env.example` with placeholders only.
+- [ ] Confirm that no real secrets or personal credentials are committed.
+- [ ] Run backend type checking and build again.
+- [ ] Run the frontend build again.
+- [ ] Verify the application in a fresh browser session.
+- [ ] Add deployment URL after deployment is completed.
+- [ ] Add safe test-account instructions if test accounts are available.
+- [ ] Record final test results and any remaining limitations.
+
+## Development notes
+
+This progress log distinguishes implemented functionality from functionality that has been manually verified. It does not claim production deployment, Redis scaling, load testing, or a complete automated test suite unless those activities are completed and documented separately.

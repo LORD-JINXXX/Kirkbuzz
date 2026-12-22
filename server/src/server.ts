@@ -41,7 +41,7 @@ async function startServer() {
       const matches = await getMatches();
 
       for (const match of matches) {
-        if (match.status === "live" || match.status === "innings_break") {
+        if (match._id === "demo" || match.status === "live" || match.status === "innings_break") {
           startSimulator(match._id);
         }
       }
