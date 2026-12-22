@@ -1,15 +1,10 @@
-
 "use client";
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 
-
-
-
 export default function LoginPage() {
-
     const router = useRouter();
     const { user, loading: authLoading, refreshUser } = useAuth();
 
@@ -17,7 +12,6 @@ export default function LoginPage() {
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
-
 
     useEffect(() => {
         if (!authLoading && user) {
@@ -54,6 +48,10 @@ export default function LoginPage() {
             if (!loggedInUser) {
                 throw new Error("Login succeeded, but session verification failed.");
             }
+
+            // Clear the form only after successful session verification.
+            setEmail("");
+            setPassword("");
 
             router.replace("/");
         } catch (err) {
@@ -116,13 +114,15 @@ export default function LoginPage() {
                     </div>
 
                     {error && (
-                        <p className="text-sm text-red-400">{error}</p>
+                        <p role="alert" className="text-sm text-red-400">
+                            {error}
+                        </p>
                     )}
 
                     <button
                         type="submit"
                         disabled={loading}
-                        className="w-full rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                        className="w-full cursor-pointer rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {loading ? "Signing in..." : "Sign In"}
                     </button>
