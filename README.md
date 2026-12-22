@@ -263,6 +263,21 @@ The demo match supports:
 - Chase and match completion.
 - Continuous demo simulation.
 
+
+## Demo Accounts
+
+Use the following credentials to explore Krikbuzz Live:
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | demo@email.com | demo1234... |
+
+The admin account can access administrative match-management features, including creating and starting matches.
+
+Public registration creates fan accounts by default. Admin privileges are assigned separately and enforced on the backend.
+
+Please use this account only for project evaluation.
+
 ## Prediction scoring
 
 Fans can predict the total runs scored in an over.
