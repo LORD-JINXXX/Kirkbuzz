@@ -1,6 +1,7 @@
-
 import { Server as HTTPServer } from "http";
 import { WebSocket, WebSocketServer } from "ws";
+import jwt from "jsonwebtoken";
+
 import { matchEvents } from "../events/matchEvents";
 import { getBallsSince } from "../services/match.service";
 import { Match } from "../models/Match";
@@ -12,29 +13,93 @@ interface BallEvent {
   [key: string]: unknown;
 }
 
-function sendMessage(
-  socket: WebSocket,
-  message: unknown
-) {
+interface JwtPayload {
+  sub: string;
+  role: "fan" | "admin";
+}
+
+function sendMessage(socket: WebSocket, message: unknown) {
   if (socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify(message));
   }
 }
 
-export function initializeWebSocket(
-  server: HTTPServer
-) {
+// Extract the krikbuzz_token cookie from the request.
+function getAuthToken(cookieHeader?: string): string | null {
+  if (!cookieHeader) return null;
+
+  const cookies = cookieHeader.split(";");
+
+  for (const cookie of cookies) {
+    const separatorIndex = cookie.indexOf("=");
+
+    if (separatorIndex === -1) continue;
+
+    const name = cookie.slice(0, separatorIndex).trim();
+    const value = cookie.slice(separatorIndex + 1).trim();
+
+    if (name === "krikbuzz_token") {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
+function isValidToken(token: string): boolean {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret) {
+    console.error("JWT_SECRET is missing");
+    return false;
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      return false;
+    }
+
+    const payload = decoded as JwtPayload;
+
+    return (
+      typeof payload.sub === "string" &&
+      payload.sub.length > 0 &&
+      (payload.role === "fan" || payload.role === "admin")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function initializeWebSocket(server: HTTPServer) {
   const wss = new WebSocketServer({
-    noServer: true
+    noServer: true,
   });
 
   server.on("upgrade", (request, socket, head) => {
-    const url = new URL(
-      request.url || "/",
-      "http://localhost"
-    );
+    const url = new URL(request.url || "/", "http://localhost");
 
     if (url.pathname !== "/ws") {
+      socket.destroy();
+      return;
+    }
+
+    // Authenticate before accepting the WebSocket connection.
+    const token = getAuthToken(request.headers.cookie);
+
+    if (!token || !isValidToken(token)) {
+      socket.write(
+        "HTTP/1.1 401 Unauthorized\r\n" +
+          "Connection: close\r\n" +
+          "Content-Length: 0\r\n\r\n",
+      );
+
       socket.destroy();
       return;
     }
@@ -45,23 +110,16 @@ export function initializeWebSocket(
   });
 
   wss.on("connection", async (socket, request) => {
-    const url = new URL(
-      request.url || "/",
-      "http://localhost"
-    );
+    const url = new URL(request.url || "/", "http://localhost");
 
     const matchId = url.searchParams.get("matchId");
     const rawSince = url.searchParams.get("since") ?? "0";
     const since = Number(rawSince);
 
-    if (
-      !matchId ||
-      !Number.isSafeInteger(since) ||
-      since < 0
-    ) {
+    if (!matchId || !Number.isSafeInteger(since) || since < 0) {
       sendMessage(socket, {
         type: "error",
-        message: "Invalid matchId or since"
+        message: "Invalid matchId or since",
       });
 
       socket.close(1008, "Invalid parameters");
@@ -101,21 +159,30 @@ export function initializeWebSocket(
 
     matchEvents.on("ball", listener);
 
+    const stateListener = (state: {
+      matchId: string;
+      [key: string]: unknown;
+    }) => {
+      if (state.matchId !== matchId) return;
+
+      sendMessage(socket, state);
+    };
+
+    matchEvents.on("match_state", stateListener);
+
     socket.on("close", () => {
       matchEvents.off("ball", listener);
+      matchEvents.off("match_state", stateListener);
     });
 
     try {
       // Retrieve all previously missed balls.
-      const historicalBalls = await getBallsSince(
-        matchId,
-        since
-      );
+      const historicalBalls = await getBallsSince(matchId, since);
 
       for (const ball of historicalBalls) {
         sendBall({
           ...ball,
-          type: "ball"
+          type: "ball",
         } as unknown as BallEvent);
       }
 
@@ -133,15 +200,14 @@ export function initializeWebSocket(
       sendMessage(socket, {
         type: "connected",
         matchId,
-        lastSeq
+        lastSeq,
       });
-
     } catch (error) {
       console.error("WebSocket replay error:", error);
 
       sendMessage(socket, {
         type: "error",
-        message: "Unable to recover match history"
+        message: "Unable to recover match history",
       });
 
       socket.close(1011, "Replay failed");

@@ -1,3 +1,4 @@
+
 import "dotenv/config";
 
 import { createServer } from "http";
@@ -5,10 +6,12 @@ import { createServer } from "http";
 import app from "./app";
 import { connectDatabase } from "./config/database";
 
-import { ensureDemoMatch } from "./services/match.service";
+import { ensureDemoMatch, getMatches } from "./services/match.service";
 import { startSimulator } from "./simulator/ballSimulator";
 
 import { initializeWebSocket } from "./websocket/websocket";
+
+import { seedDemoPlayers } from "./services/player.service";
 
 const PORT = Number(process.env.PORT || 5000);
 
@@ -17,29 +20,32 @@ async function startServer() {
     // 1. Connect MongoDB.
     await connectDatabase();
 
-    // 2. Create the demo match if it doesn't exist.
+    // 2. Seed demo players.
+    await seedDemoPlayers();
+
+    // 3. Create the demo match if it doesn't exist.
     await ensureDemoMatch();
 
-    // 3. Create HTTP server.
+    // 4. Create HTTP server.
     const server = createServer(app);
 
-    // 4. Attach WebSocket hub.
+    // 5. Attach WebSocket hub.
     initializeWebSocket(server);
 
-    // 5. Start listening.
-    server.listen(PORT, () => {
-      console.log(
-        `Krikbuzz API running at http://localhost:${PORT}`
-      );
+    // 6. Start listening.
+    server.listen(PORT, async () => {
+      console.log(`Krikbuzz API running at http://localhost:${PORT}`);
+      console.log(`WebSocket running at ws://localhost:${PORT}/ws`);
 
-      console.log(
-        `WebSocket running at ws://localhost:${PORT}/ws`
-      );
+      // 7. Start simulators for all live matches.
+      const matches = await getMatches();
 
-      // 6. Start the simulator.
-      startSimulator("demo");
+      for (const match of matches) {
+        if (match.status === "live" || match.status === "innings_break") {
+          startSimulator(match._id);
+        }
+      }
     });
-
   } catch (error) {
     console.error("Server startup failed:", error);
     process.exit(1);

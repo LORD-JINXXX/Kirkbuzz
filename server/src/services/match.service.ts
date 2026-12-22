@@ -1,29 +1,205 @@
+
 import { Match } from "../models/Match";
 import { Ball } from "../models/Ball";
 import { generateBall } from "../utils/generateBall";
 import { matchEvents } from "../events/matchEvents";
-import { calculateScoreUpdate } from "./scoring.service";
+import { calculateScoreUpdate, isInningsComplete } from "./scoring.service";
+import { seedDemoPlayers, createInningsDetails } from "./player.service";
 
-export async function ensureDemoMatch() {
-  const match = await Match.findById("demo");
+const INNINGS_BREAK_MS = 10000;
 
-  if (match) return match;
+function getOpeningBowlerName(team: string): string {
+  return team === "India" ? "Jasprit Bumrah" : "Pat Cummins";
+}
+
+function swapStrike(
+  inningsDetails: {
+    striker: { toString(): string } | null;
+    nonStriker: { toString(): string } | null;
+  },
+) {
+  const previousStriker = inningsDetails.striker;
+
+  inningsDetails.striker = inningsDetails.nonStriker as typeof inningsDetails.striker;
+  inningsDetails.nonStriker = previousStriker;
+}
+
+export async function createNewMatch() {
+  await seedDemoPlayers();
+
+  // Find the highest existing match number.
+  const matches = await Match.find({}).select("_id matchNumber").lean();
+
+  const highestNumber = Math.max(
+    0,
+    ...matches.map((match) => {
+      if (typeof match.matchNumber === "number") {
+        return match.matchNumber;
+      }
+
+      if (match._id === "demo") {
+        return 1;
+      }
+
+      const matchIdNumber = String(match._id).match(/^match-(\d+)$/);
+
+      return matchIdNumber ? Number(matchIdNumber[1]) : 0;
+    }),
+  );
+
+  const matchNumber = highestNumber + 1;
+  const matchId = `match-${matchNumber}`;
+
+  const teams = ["India", "Australia"];
+  const tossWinner = teams[Math.floor(Math.random() * teams.length)];
+
+  const tossDecision = Math.random() < 0.5 ? "bat" : "bowl";
+
+  const battingFirst =
+    tossDecision === "bat"
+      ? tossWinner
+      : teams.find((team) => team !== tossWinner)!;
+
+  const bowlingFirst = teams.find((team) => team !== battingFirst)!;
+
+  const openingBowlerName = getOpeningBowlerName(bowlingFirst);
+
+  const innings1Details = await createInningsDetails(
+    battingFirst,
+    bowlingFirst,
+    openingBowlerName,
+  );
 
   return Match.create({
-    _id: "demo",
+    _id: matchId,
+    matchNumber,
+
     teamA: "India",
     teamB: "Australia",
-    status: "live",
+
+    tossWinner,
+    tossDecision,
+    battingFirst,
+    bowlingFirst,
+
+    format: "T20",
+    oversPerInnings: 20,
+    status: "upcoming",
+
     innings: 1,
     totalRuns: 0,
     wickets: 0,
     legalBalls: 0,
+
+    isFreeHitPending: false,
+
+    innings1: { totalRuns: 0, wickets: 0, legalBalls: 0 },
+    innings2: { totalRuns: 0, wickets: 0, legalBalls: 0 },
+
+    innings1Details,
+    innings2Details: null,
+
+    target: null,
+    result: null,
+
     nextSeq: 0,
+    lastSeq: 0,
+  });
+}
+
+export async function startMatch(matchId: string) {
+  const match = await Match.findById(matchId);
+
+  if (!match) {
+    throw new Error("Match not found.");
+  }
+
+  if (match.status !== "upcoming") {
+    throw new Error("Only upcoming matches can be started.");
+  }
+
+  if (!match.battingFirst || !match.bowlingFirst || !match.innings1Details) {
+    throw new Error("Match setup is incomplete.");
+  }
+
+  match.status = "live";
+
+  await match.save();
+
+  emitMatchState(match);
+
+  return match;
+}
+
+export async function ensureDemoMatch() {
+  await seedDemoPlayers();
+
+  const existingMatch = await Match.findById("demo");
+
+  if (existingMatch) return existingMatch;
+
+  const innings1Details = await createInningsDetails(
+    "India",
+    "Australia",
+    "Pat Cummins",
+  );
+
+  return Match.create({
+    _id: "demo",
+    matchNumber: 1,
+
+    teamA: "India",
+    teamB: "Australia",
+
+    tossWinner: null,
+    tossDecision: null,
+    battingFirst: "India",
+    bowlingFirst: "Australia",
+
+    format: "T20",
+    oversPerInnings: 20,
+    status: "live",
+
+    innings: 1,
+    totalRuns: 0,
+    wickets: 0,
+    legalBalls: 0,
+
+    innings1: { totalRuns: 0, wickets: 0, legalBalls: 0 },
+    innings2: { totalRuns: 0, wickets: 0, legalBalls: 0 },
+
+    innings1Details,
+    innings2Details: null,
+
+    isFreeHitPending: false,
+    target: null,
+    result: null,
+
+    nextSeq: 0,
+    lastSeq: 0,
   });
 }
 
 export async function getMatches() {
-  return Match.find().sort({ createdAt: -1 }).lean();
+  const matches = await Match.find({}).lean();
+
+  return matches.sort((a, b) => {
+    const getMatchNumber = (match: (typeof matches)[number]) => {
+      if (typeof match.matchNumber === "number") {
+        return match.matchNumber;
+      }
+
+      if (match._id === "demo") {
+        return 1;
+      }
+
+      const matchIdNumber = String(match._id).match(/^match-(\d+)$/);
+
+      return matchIdNumber ? Number(matchIdNumber[1]) : 999999;
+    };
+
+    return getMatchNumber(a) - getMatchNumber(b);
+  });
 }
 
 export async function getBallsSince(matchId: string, since: number) {
@@ -35,66 +211,354 @@ export async function getBallsSince(matchId: string, since: number) {
     .lean();
 }
 
+function emitMatchState(match: {
+  _id: string;
+  status: string;
+  innings: number;
+  totalRuns: number;
+  wickets: number;
+  legalBalls: number;
+  target: number | null;
+  result: string | null;
+}) {
+  matchEvents.emit("match_state", {
+    type: "match_state",
+    matchId: match._id,
+    status: match.status,
+    innings: match.innings,
+    totalRuns: match.totalRuns,
+    wickets: match.wickets,
+    legalBalls: match.legalBalls,
+    target: match.target,
+    result: match.result,
+  });
+}
+
+function generateCommentary(outcome: {
+  batterRuns: number;
+  totalRuns: number;
+  extraType: string | null;
+  noBallType: "front-foot" | "waist-high" | null;
+  wicket: boolean;
+  wicketType: string | null;
+  isFreeHit: boolean;
+}): string {
+  if (outcome.extraType === "no-ball") {
+    return outcome.noBallType === "front-foot"
+      ? "No ball! Bowler oversteps the front crease. One extra run."
+      : "No ball! Dangerous waist-high delivery. One extra run.";
+  }
+
+  if (outcome.extraType === "wide") {
+    return "Wide ball! One extra run awarded.";
+  }
+
+  if (outcome.wicket) {
+    return outcome.wicketType === "run-out"
+      ? "Run out! The batter is dismissed while attempting a run."
+      : "WICKET! The batter is bowled.";
+  }
+
+  if (outcome.isFreeHit) {
+    if (outcome.totalRuns === 6) {
+      return "Free hit! The batter launches it over the boundary for SIX!";
+    }
+
+    if (outcome.totalRuns === 4) {
+      return "Free hit! The batter drives it to the boundary for FOUR!";
+    }
+
+    if (outcome.totalRuns === 0) {
+      return "Free hit! The batter cannot score.";
+    }
+
+    return `Free hit! The batter takes ${outcome.totalRuns} run(s).`;
+  }
+
+  if (outcome.totalRuns === 6) {
+    return "SIX! The batter sends it over the boundary.";
+  }
+
+  if (outcome.totalRuns === 4) {
+    return "FOUR! The batter finds the boundary.";
+  }
+
+  if (outcome.totalRuns === 0) {
+    return "Dot ball! No runs scored.";
+  }
+
+  return `The batter takes ${outcome.totalRuns} run(s).`;
+}
+
+export async function startSecondInnings(matchId: string) {
+  const match = await Match.findById(matchId);
+
+  if (!match || match.status !== "innings_break") return;
+
+  if (!match.battingFirst || !match.bowlingFirst) {
+    throw new Error("Match team configuration is incomplete.");
+  }
+
+  // The team that bowled first now bats.
+  const secondInningsBattingTeam = match.bowlingFirst;
+
+  // The team that batted first now bowls.
+  const secondInningsBowlingTeam = match.battingFirst;
+
+  const openingBowlerName = getOpeningBowlerName(
+    secondInningsBowlingTeam,
+  );
+
+  const innings2Details = await createInningsDetails(
+    secondInningsBattingTeam,
+    secondInningsBowlingTeam,
+    openingBowlerName,
+  );
+
+  match.innings = 2;
+  match.totalRuns = 0;
+  match.wickets = 0;
+  match.legalBalls = 0;
+  match.target = match.innings1.totalRuns + 1;
+  match.status = "live";
+  match.isFreeHitPending = false;
+  match.innings2Details = innings2Details;
+
+  await match.save();
+
+  emitMatchState(match);
+}
+
 export async function createNextBall(matchId: string) {
-  // Read current match state.
   const currentMatch = await Match.findById(matchId);
 
   if (!currentMatch || currentMatch.status !== "live") {
     return null;
   }
 
-  // Atomically allocate the next sequence number.
-  const updatedMatch = await Match.findByIdAndUpdate(
-    matchId,
-    { $inc: { nextSeq: 1 } },
-    { new: true },
+  const inningsDetails =
+    currentMatch.innings === 1
+      ? currentMatch.innings1Details
+      : currentMatch.innings2Details;
+
+  if (!inningsDetails) {
+    throw new Error("Current innings player information is missing.");
+  }
+
+  if (
+    !inningsDetails.striker ||
+    !inningsDetails.nonStriker ||
+    !inningsDetails.currentBowler
+  ) {
+    throw new Error("Current batter or bowler information is missing.");
+  }
+
+  const strikerId = inningsDetails.striker.toString();
+  const bowlerId = inningsDetails.currentBowler.toString();
+
+  const striker = inningsDetails.batters.find(
+    (player) => player.playerId.toString() === strikerId,
   );
 
-  if (!updatedMatch) return null;
+  const bowler = inningsDetails.bowlers.find(
+    (player) => player.playerId.toString() === bowlerId,
+  );
 
-  // Generate the delivery.
-  const outcome = generateBall();
+  if (!striker) {
+    throw new Error("Current striker was not found in the batting lineup.");
+  }
 
-  const ballInOver = (currentMatch.legalBalls % 6) + 1;
+  if (!bowler) {
+    throw new Error("Current bowler was not found in the bowling lineup.");
+  }
 
-  const over = Math.floor(currentMatch.legalBalls / 6);
+  const outcome = generateBall(currentMatch.isFreeHitPending);
+  const scoreUpdate = calculateScoreUpdate(outcome);
+
+  const nextRuns = currentMatch.totalRuns + scoreUpdate.totalRuns;
+  const nextWickets = currentMatch.wickets + scoreUpdate.wickets;
+  const nextLegalBalls = currentMatch.legalBalls + scoreUpdate.legalBalls;
+
+  const inningsComplete = isInningsComplete(
+    nextWickets,
+    nextLegalBalls,
+    currentMatch.oversPerInnings,
+  );
+
+  const targetReached =
+    currentMatch.innings === 2 &&
+    currentMatch.target !== null &&
+    nextRuns >= currentMatch.target;
+
+  // A wide does not count as a ball faced.
+  // A no-ball does count as a ball faced.
+  if (outcome.extraType !== "wide") {
+    striker.ballsFaced += 1;
+  }
+
+  // Batter statistics only include runs scored by the batter.
+  striker.runs += outcome.batterRuns;
+
+  if (outcome.batterRuns === 4) {
+    striker.fours += 1;
+  }
+
+  if (outcome.batterRuns === 6) {
+    striker.sixes += 1;
+  }
+
+  // The bowler is charged with batter runs and generated extras.
+  bowler.runsConceded += outcome.totalRuns;
+
+  if (outcome.isLegal) {
+    bowler.legalBalls += 1;
+  }
+
+  // Run-outs are not credited as wickets to the bowler.
+  if (outcome.wicket && outcome.wicketType !== "run-out") {
+    bowler.wickets += 1;
+  }
+
+  let dismissedBatsman: string | null = null;
+
+  if (outcome.wicket) {
+    striker.isOut = true;
+    striker.dismissal = outcome.wicketType;
+
+    dismissedBatsman = striker.name;
+
+    // Bring in the next batter when one is available.
+    const nextBatter = inningsDetails.batters[
+      inningsDetails.nextBatterIndex
+    ];
+
+    if (nextBatter && nextWickets < 10) {
+      inningsDetails.striker = nextBatter.playerId;
+      inningsDetails.nextBatterIndex += 1;
+    }
+  }
+
+  // Rotate strike when an odd number of runs is scored by the batter.
+  if (outcome.batterRuns % 2 === 1) {
+    swapStrike(inningsDetails);
+  }
+
+  // At the end of a completed over, swap ends and change the bowler.
+  if (outcome.isLegal && nextLegalBalls % 6 === 0) {
+    swapStrike(inningsDetails);
+
+    const currentBowlerIndex = inningsDetails.bowlers.findIndex(
+      (player) => player.playerId.toString() === bowlerId,
+    );
+
+    if (inningsDetails.bowlers.length > 1) {
+      const nextBowlerIndex =
+        (currentBowlerIndex + 1) % inningsDetails.bowlers.length;
+
+      inningsDetails.currentBowler =
+        inningsDetails.bowlers[nextBowlerIndex].playerId;
+    }
+  }
+
+  // Allocate sequence number.
+  currentMatch.nextSeq += 1;
+  currentMatch.lastSeq = currentMatch.nextSeq;
 
   const ball = await Ball.create({
     matchId,
-    seq: updatedMatch.nextSeq,
+    seq: currentMatch.nextSeq,
     innings: currentMatch.innings,
 
-    over,
-    ballInOver,
+    over: Math.floor(currentMatch.legalBalls / 6),
+    ballInOver: (currentMatch.legalBalls % 6) + 1,
 
-    batsman: "Player A",
-    bowler: "Player B",
+    batsman: striker.name,
+    bowler: bowler.name,
 
-    ...outcome,
+    batterRuns: outcome.batterRuns,
+    extras: outcome.extras,
+    totalRuns: outcome.totalRuns,
+
+    extraType: outcome.extraType,
+    noBallType: outcome.noBallType,
+
+    isLegal: outcome.isLegal,
+    wicket: outcome.wicket,
+    wicketType: outcome.wicketType,
+    dismissedBatsman,
+
+    isFreeHit: outcome.isFreeHit,
+    commentary: generateCommentary(outcome),
   });
 
-  // Update the match scoreboard.
-  const scoreUpdate = calculateScoreUpdate(outcome);
+  currentMatch.totalRuns = nextRuns;
+  currentMatch.wickets = nextWickets;
+  currentMatch.legalBalls = nextLegalBalls;
 
-  await Match.findByIdAndUpdate(matchId, {
-    $inc: {
-      totalRuns: scoreUpdate.totalRuns,
-      wickets: scoreUpdate.wickets,
-      legalBalls: scoreUpdate.legalBalls,
-    },
-    $set: {
-      lastSeq: ball.seq,
-    },
-  });
+  // A no-ball creates a free hit.
+  // An illegal delivery during a free hit carries the free hit forward.
+  if (outcome.extraType === "no-ball") {
+    currentMatch.isFreeHitPending = true;
+  } else if (outcome.isLegal) {
+    currentMatch.isFreeHitPending = false;
+  }
 
-  // Convert to a plain object before broadcasting.
+  if (currentMatch.innings === 1) {
+    currentMatch.innings1 = {
+      totalRuns: nextRuns,
+      wickets: nextWickets,
+      legalBalls: nextLegalBalls,
+    };
+  } else {
+    currentMatch.innings2 = {
+      totalRuns: nextRuns,
+      wickets: nextWickets,
+      legalBalls: nextLegalBalls,
+    };
+  }
+
+  if (targetReached) {
+    const wicketsRemaining = 10 - nextWickets;
+    const winningTeam = inningsDetails.battingTeam;
+
+    currentMatch.status = "completed";
+    currentMatch.result = `${winningTeam} won by ${wicketsRemaining} wickets`;
+  } else if (inningsComplete) {
+    if (currentMatch.innings === 1) {
+      currentMatch.status = "innings_break";
+    } else {
+      currentMatch.status = "completed";
+
+      if (nextRuns === (currentMatch.target ?? 0) - 1) {
+        currentMatch.result = "Match tied";
+      } else {
+        const runsDifference =
+          (currentMatch.target ?? 1) - 1 - nextRuns;
+
+        const winningTeam =
+          currentMatch.innings1Details?.battingTeam ?? "First innings team";
+
+        currentMatch.result =
+          `${winningTeam} won by ${runsDifference} runs`;
+      }
+    }
+  }
+
+  await currentMatch.save();
+
   const ballEvent = {
     ...ball.toObject(),
     type: "ball",
   };
 
-  // Broadcast only after persistence.
   matchEvents.emit("ball", ballEvent);
+  emitMatchState(currentMatch);
+
+  if (currentMatch.status === "innings_break") {
+    setTimeout(() => {
+      void startSecondInnings(matchId);
+    }, INNINGS_BREAK_MS);
+  }
 
   return ballEvent;
 }

@@ -1,7 +1,7 @@
 
 import { BallOutcome } from "../services/scoring.service";
 
-export function generateBall(): BallOutcome {
+export function generateBall(isFreeHit = false): BallOutcome {
   const random = Math.random() * 100;
 
   // Dot ball: 30%
@@ -11,8 +11,11 @@ export function generateBall(): BallOutcome {
       extras: 0,
       totalRuns: 0,
       extraType: null,
+      noBallType: null,
       isLegal: true,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
@@ -23,8 +26,11 @@ export function generateBall(): BallOutcome {
       extras: 0,
       totalRuns: 1,
       extraType: null,
+      noBallType: null,
       isLegal: true,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
@@ -35,8 +41,11 @@ export function generateBall(): BallOutcome {
       extras: 0,
       totalRuns: 2,
       extraType: null,
+      noBallType: null,
       isLegal: true,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
@@ -47,8 +56,11 @@ export function generateBall(): BallOutcome {
       extras: 0,
       totalRuns: 4,
       extraType: null,
+      noBallType: null,
       isLegal: true,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
@@ -59,8 +71,11 @@ export function generateBall(): BallOutcome {
       extras: 0,
       totalRuns: 6,
       extraType: null,
+      noBallType: null,
       isLegal: true,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
@@ -71,30 +86,44 @@ export function generateBall(): BallOutcome {
       extras: 1,
       totalRuns: 1,
       extraType: "wide",
+      noBallType: null,
       isLegal: false,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
-  // No ball: 2%
+  // No-ball: 2% split between front-foot and waist-high.
   if (random < 98) {
+    const noBallType =
+      Math.random() < 0.5 ? "front-foot" : "waist-high";
+
     return {
       batterRuns: 0,
       extras: 1,
       totalRuns: 1,
       extraType: "no-ball",
+      noBallType,
       isLegal: false,
-      wicket: false
+      wicket: false,
+      wicketType: null,
+      isFreeHit,
     };
   }
 
-  // Wicket: 2%
+  // Wicket: only run-out is possible on a free hit.
+  const wicketType = isFreeHit ? "run-out" : "bowled";
+
   return {
     batterRuns: 0,
     extras: 0,
     totalRuns: 0,
     extraType: null,
+    noBallType: null,
     isLegal: true,
-    wicket: true
+    wicket: true,
+    wicketType,
+    isFreeHit,
   };
 }
