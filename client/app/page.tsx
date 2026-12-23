@@ -196,6 +196,8 @@ export default function Home() {
   const [creatingMatch, setCreatingMatch] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
 
+
+
   const loadMatches = useCallback(async () => {
     const response = await fetch(`${API_URL}/api/matches`, {
       credentials: "include",
@@ -225,6 +227,7 @@ export default function Home() {
       router.replace("/login");
     } catch {
       setError("Unable to log out. Please try again.");
+    } finally {
       setLoggingOut(false);
     }
   }
@@ -324,6 +327,7 @@ export default function Home() {
       setStartingMatch(false);
     }
   }
+
 
   useEffect(() => {
     let cancelled = false;
